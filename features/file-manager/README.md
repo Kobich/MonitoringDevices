@@ -51,7 +51,7 @@ features/file-manager/
 - Совпадающие имена при импорте получают суффикс: `name (1).ext`.
 - Операции идут по одной, после каждой папка перечитывается. Если копирование оборвалось, уже скопированное удаляется.
 - Удаление — после подтверждения, по одному элементу; останавливается на первой ошибке.
-- Текущая папка и ожидающий экспорт переживают убийство процесса, пока открыт системный пикер.
+- Текущая папка и пути для ожидающего импорта или экспорта сохраняются, пока открыт системный пикер.
 
 ### Конфиг администратора
 
@@ -83,6 +83,41 @@ implementation(project(":features:file-manager"))
 Фича использует Hilt: приложению нужен `@HiltAndroidApp` и `@AndroidEntryPoint` на Activity.
 
 Внедрение в приложение с Hilt по шагам — [docs/hilt-integration.md](../../docs/hilt-integration.md).
+
+## Настройки входа
+
+`FileManagerOptions` задаёт корень, видимость папок и набор действий при открытии экрана.
+Самостоятельный экран показывает собственные файлы и папки из `FileStorage.Default`. Если они хранятся рядом
+с папками фич, `FileManagerFolders.known` перечисляет их имена, а `allowed` отдельно разрешает доступ. Имена из каталога зарезервированы
+в общем корне. Если список разрешённых папок пуст, пользователю видны только собственные файлы и папки менеджера.
+Корневую папку фичи удалить нельзя. Действие «Удалить» доступно для её содержимого, если оно разрешено.
+
+```kotlin
+val reports = FileManagerFolder("reports")
+val devices = FileManagerFolder("devices")
+val folders = FileManagerFolders(known = setOf(reports, devices), allowed = setOf(reports))
+
+// Самостоятельный вход: собственные файлы менеджера и папка reports.
+fileManager.FileManagerScreen(
+    modifier = modifier,
+    onBackClick = onBackClick,
+    options = FileManagerOptions(folders = folders),
+    onFileOpen = onFileOpen
+)
+
+// Встроенный вход: только содержимое reports, без операций над файлами.
+fileManager.FileManagerScreen(
+    modifier = modifier,
+    onBackClick = onBackClick,
+    options = FileManagerOptions(storage = reports.storage, enabledActions = emptySet()),
+    onFileOpen = onFileOpen
+)
+```
+
+`enabledActions` по умолчанию содержит импорт, экспорт, удаление и создание папок. Явный набор ограничивает
+операции на всём экране. `FileAccessRules` дополнительно применяет ограничения и пароли. Тап по файлу по-прежнему
+передаёт файл через `onFileOpen`, если это допускают правила. Хост передаёт один снимок параметров, если изменения
+настроек нужно применять только после перезапуска приложения.
 
 ## Описание API
 

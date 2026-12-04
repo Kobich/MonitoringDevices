@@ -14,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.android.appmanager.feature.filemanager.FileStorage
+import com.android.appmanager.feature.filemanager.FileManagerOptions
 import com.android.appmanager.feature.filemanager.presentation.contract.CreateDocumentContract
 import com.android.appmanager.feature.filemanager.presentation.model.PickerUi
 import com.android.appmanager.feature.filemanager.presentation.model.asString
@@ -23,15 +23,15 @@ import java.io.File
 
 @Composable
 internal fun FileManagerFeatureScreen(
-    storage: FileStorage,
+    options: FileManagerOptions,
     onBackClick: () -> Unit,
     onFileOpen: (File) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // Keyed by storage: two storages on one back stack entry get a ViewModel and saved state each.
     val viewModel = hiltViewModel<FileManagerViewModel, FileManagerViewModel.Factory>(
-        key = "file_manager:${storage.name}",
-        creationCallback = { factory -> factory.create(storage) }
+        key = "file_manager:${options.storage.name}",
+        creationCallback = { factory -> factory.create(options) }
     )
     val state = viewModel.uiState
     val snackbarHostState = remember { SnackbarHostState() }

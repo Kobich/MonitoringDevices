@@ -1,39 +1,70 @@
 package com.android.appmanager.feature.filemanager.data.source
 
+import com.android.appmanager.feature.filemanager.FileManagerFolders
 import com.android.appmanager.feature.filemanager.domain.model.StoragePath
 import java.io.File
 import java.io.IOException
 
 /** A path never escapes [rootDirectory] (`..`, symlinks). */
 internal class InternalFileSource(
-    private val rootDirectory: File
+    rootDirectory: File,
+    private val folders: FileManagerFolders = FileManagerFolders(),
+    storageParent: File = requireNotNull(rootDirectory.parentFile)
 ) {
     private val canonicalRoot: File by lazy {
-        rootDirectory.mkdirs()
-        rootDirectory.canonicalFile
+        val relativeRoot = rootDirectory.relativeTo(storageParent)
+        val root = File(storageParent.canonicalFile, relativeRoot.path)
+        if (root.canonicalFile != root) throw IOException("Invalid storage root")
+        if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) {
+            throw IOException("Can't create the storage root")
+        }
+        root
     }
 
-    fun resolve(path: StoragePath): File {
-        if (path.isRoot) return canonicalRoot
+    fun resolve(path: StoragePath): File =
+        resolveIfAccessible(path) ?: throw IOException("Path $path is unavailable in this storage")
 
-        val file = File(canonicalRoot, path.value).canonicalFile
-        val isInsideRoot = file.path.startsWith(canonicalRoot.path + File.separator)
-        if (!isInsideRoot) {
-            throw IOException("Path $path is outside of the app storage")
-        }
-        return file
+    fun resolveIfAccessible(path: StoragePath): File? {
+        val root = canonicalRoot
+        if (path.isRoot) return root.takeIf { it.canonicalFile == it }
+
+        val segments = path.segments
+        if (folders.hides(segments.first()) || segments.any { segment ->
+                segment.isEmpty() || segment == "." || segment == ".." ||
+                    segment.any { it == '\\' || it == '\u0000' }
+            }
+        ) return null
+
+        val file = File(root, path.value)
+        // Reject aliases, including a symlink from a visible folder into a hidden one.
+        return file.takeIf { it.path.startsWith(root.path + File.separator) && it.canonicalFile == it }
+    }
+
+    fun isReserved(path: StoragePath): Boolean =
+        path.parent()?.isRoot == true && path.name in folders.reservedNames
+
+    fun resolveForDeletion(path: StoragePath): File {
+        if (path.isRoot || isReserved(path)) throw IOException("Storage folder can't be deleted")
+        return resolve(path)
     }
 
     /** [rawName] cleaned, or with ` (1)`, ` (2)`… before the extension if taken; always within the name limit. */
     fun uniqueChild(directory: File, rawName: String): File {
         val name = sanitizeFileName(rawName)
-        val candidate = File(directory, name)
-        if (!candidate.exists()) return candidate
+        val parent = StoragePath(directory.relativeTo(canonicalRoot).invariantSeparatorsPath)
+        resolve(parent)
+        val candidate = availableChild(parent, name)
+        if (candidate != null) return candidate
 
         val (baseName, extension) = splitExtension(name)
         return generateSequence(1) { index -> index + 1 }
-            .map { index -> File(directory, fitName(baseName, " ($index)$extension")) }
-            .first { file -> !file.exists() }
+            .firstNotNullOf { index -> availableChild(parent, fitName(baseName, " ($index)$extension")) }
+    }
+
+    private fun availableChild(parent: StoragePath, name: String): File? {
+        val path = parent.child(name)
+        if (isReserved(path)) return null
+        return resolveIfAccessible(path)?.takeUnless(File::exists)
     }
 
     companion object {

@@ -14,6 +14,8 @@ class FileStorage private constructor(val name: String) {
     /** Where the files are. The folder is created when the file manager first opens it. */
     fun directory(context: Context): File = File(AppFilesRoot.directory(context), name)
 
+    internal fun child(folder: FileManagerFolder): FileStorage = FileStorage("$name/${folder.name}")
+
     override fun equals(other: Any?): Boolean = other is FileStorage && other.name == name
 
     override fun hashCode(): Int = name.hashCode()

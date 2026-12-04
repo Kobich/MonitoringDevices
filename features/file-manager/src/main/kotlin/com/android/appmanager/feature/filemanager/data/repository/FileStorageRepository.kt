@@ -2,6 +2,7 @@ package com.android.appmanager.feature.filemanager.data.repository
 
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.android.appmanager.feature.filemanager.FileManagerFolders
 import com.android.appmanager.feature.filemanager.data.source.ExternalDocumentSource
 import com.android.appmanager.feature.filemanager.data.source.InternalFileSource
 import com.android.appmanager.feature.filemanager.domain.model.FileEntry
@@ -21,18 +22,20 @@ import kotlin.coroutines.coroutineContext
 
 /** Files under [rootDirectory]. All methods may throw [IOException]. */
 internal class FileStorageRepository @AssistedInject constructor(
-    @Assisted rootDirectory: File,
+    @Assisted("root") rootDirectory: File,
+    @Assisted("parent") storageParent: File,
+    @Assisted folders: FileManagerFolders,
     private val documentSource: ExternalDocumentSource
 ) {
-    private val internalSource = InternalFileSource(rootDirectory)
+    private val internalSource = InternalFileSource(rootDirectory, folders, storageParent)
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     suspend fun exists(path: StoragePath): Boolean = io {
-        internalSource.resolve(path).exists()
+        internalSource.isReserved(path) || internalSource.resolve(path).exists()
     }
 
     suspend fun isDirectory(path: StoragePath): Boolean = io {
-        internalSource.resolve(path).isDirectory
+        internalSource.resolveIfAccessible(path)?.isDirectory == true
     }
 
     suspend fun fileOf(path: StoragePath): File = io {
@@ -43,24 +46,26 @@ internal class FileStorageRepository @AssistedInject constructor(
 
     /** Unsorted. */
     suspend fun list(directory: StoragePath): List<FileEntry> = io {
-        val children = internalSource.resolve(directory).listFiles()
-            ?: throw IOException("Can't read folder $directory")
-
-        children.map { file -> file.toFileEntry(directory.child(file.name)) }
+        children(directory).map { (path, file) -> file.toFileEntry(path) }
     }
 
     suspend fun createDirectory(path: StoragePath): Unit = io {
-        if (!internalSource.resolve(path).mkdirs()) throw IOException("Can't create folder $path")
+        if (internalSource.isReserved(path) || !internalSource.resolve(path).mkdir()) {
+            throw IOException("Can't create folder $path")
+        }
     }
 
     suspend fun delete(path: StoragePath): Unit = io {
-        val file = internalSource.resolve(path)
-        if (file == internalSource.resolve(StoragePath.ROOT)) {
-            throw IOException("Root folder can't be deleted")
+        deleteTree(path)
+    }
+
+    private fun deleteTree(path: StoragePath) {
+        val file = internalSource.resolveForDeletion(path)
+        if (file.isDirectory) {
+            val names = file.list() ?: throw IOException("Can't read folder $path")
+            names.forEach { name -> deleteTree(path.child(name)) }
         }
-        if (!file.deleteRecursively()) {
-            throw IOException("Can't delete $path")
-        }
+        if (!file.delete() && file.exists()) throw IOException("Can't delete $path")
     }
 
     /** Name clashes are resolved as `name (1).ext`. */
@@ -125,7 +130,7 @@ internal class FileStorageRepository @AssistedInject constructor(
         try {
             paths.forEach { path ->
                 coroutineContext.ensureActive()
-                exportItem(internalSource.resolve(path), tree, counter) { item -> createdItems += item }
+                exportItem(path, tree, counter) { item -> createdItems += item }
             }
         } catch (error: Throwable) {
             createdItems.forEach { item -> runCatching { item.delete() } }
@@ -159,18 +164,18 @@ internal class FileStorageRepository @AssistedInject constructor(
 
     /** [onCreated] receives the created top-level item. */
     private suspend fun exportItem(
-        source: File,
+        path: StoragePath,
         target: DocumentFile,
         counter: TransferCounter,
         onCreated: (DocumentFile) -> Unit = {}
     ) {
+        val source = internalSource.resolve(path)
         if (source.isDirectory) {
             val directory = target.createDirectoryOrThrow(source.name)
             onCreated(directory)
             counter.directories++
 
-            val children = source.listFiles() ?: throw IOException("Can't read folder ${source.name}")
-            children.forEach { child ->
+            children(path).forEach { (child, _) ->
                 coroutineContext.ensureActive()
                 exportItem(child, directory, counter)
             }
@@ -185,7 +190,16 @@ internal class FileStorageRepository @AssistedInject constructor(
         }
     }
 
+    private fun children(path: StoragePath): List<Pair<StoragePath, File>> {
+        val names = internalSource.resolve(path).list() ?: throw IOException("Can't read folder $path")
+        return names.mapNotNull { name ->
+            val child = path.child(name)
+            internalSource.resolveIfAccessible(child)?.let { file -> child to file }
+        }
+    }
+
     private fun copyDocumentToFile(source: Uri, target: File) {
+        if (!target.createNewFile()) throw IOException("Can't create file ${target.name}")
         try {
             documentSource.openInput(source).use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
@@ -207,7 +221,11 @@ internal class FileStorageRepository @AssistedInject constructor(
 
     @AssistedFactory
     interface Factory {
-        fun create(rootDirectory: File): FileStorageRepository
+        fun create(
+            @Assisted("root") rootDirectory: File,
+            @Assisted("parent") storageParent: File,
+            folders: FileManagerFolders
+        ): FileStorageRepository
     }
 }
 

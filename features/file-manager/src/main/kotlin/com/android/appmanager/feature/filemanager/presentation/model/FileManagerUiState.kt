@@ -32,6 +32,12 @@ internal data class FileManagerUiState(
 ) {
     val isSelectionMode: Boolean
         get() = selection != null
+
+    val canDeleteSelection: Boolean
+        get() {
+            val selected = selection ?: return false
+            return menu.canDelete && entries.none { entry -> entry.isProtectedFolder && entry in selected }
+        }
 }
 
 @Immutable
@@ -48,7 +54,8 @@ internal data class FileEntryUi(
     /** Opens only with a password. */
     val isLocked: Boolean = false,
     /** Shows a message instead of opening. */
-    val hasMessage: Boolean = false
+    val hasMessage: Boolean = false,
+    val isProtectedFolder: Boolean = false
 )
 
 @Immutable

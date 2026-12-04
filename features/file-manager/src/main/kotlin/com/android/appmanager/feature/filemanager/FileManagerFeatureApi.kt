@@ -5,24 +5,31 @@ import androidx.compose.ui.Modifier
 import java.io.File
 
 /**
- * The screen consumes system Back while not at the root folder or while items are selected. What it allows follows the
- * administrator's config from `FileAccessRules` of `:core:file-access`.
+ * Consumes system Back below the root or while items are selected. Administrator rules further restrict the
+ * actions enabled for each entry point.
  */
 interface FileManagerFeatureApi {
-    /** Shows [FileStorage.Default]. */
     @Composable
     fun FileManagerScreen(
         modifier: Modifier,
         onBackClick: () -> Unit,
         onFileOpen: (File) -> Unit
-    )
+    ) = FileManagerScreen(modifier, onBackClick, FileManagerOptions(), onFileOpen)
 
-    /** Shows [storage], starting at its root; the user can't go above it. */
     @Composable
     fun FileManagerScreen(
         storage: FileStorage,
         modifier: Modifier,
         onBackClick: () -> Unit,
+        onFileOpen: (File) -> Unit
+    ) = FileManagerScreen(modifier, onBackClick, FileManagerOptions(storage = storage), onFileOpen)
+
+    /** Opens the screen with a fixed set of [options] for this entry point. */
+    @Composable
+    fun FileManagerScreen(
+        modifier: Modifier,
+        onBackClick: () -> Unit,
+        options: FileManagerOptions,
         onFileOpen: (File) -> Unit
     )
 }

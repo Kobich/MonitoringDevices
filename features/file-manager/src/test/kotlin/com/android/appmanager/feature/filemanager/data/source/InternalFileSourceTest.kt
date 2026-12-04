@@ -1,5 +1,7 @@
 package com.android.appmanager.feature.filemanager.data.source
 
+import com.android.appmanager.feature.filemanager.FileManagerFolder
+import com.android.appmanager.feature.filemanager.FileManagerFolders
 import com.android.appmanager.feature.filemanager.domain.model.StoragePath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,6 +45,52 @@ class InternalFileSourceTest {
         assumeTrue("symlinks aren't available here", created)
 
         source.resolve(StoragePath("link/secret.txt"))
+    }
+
+    @Test
+    fun `only granted feature folders can be resolved`() {
+        val allowed = FileManagerFolder("allowed")
+        val hidden = FileManagerFolder("hidden")
+        val restricted = InternalFileSource(root, FileManagerFolders(setOf(allowed, hidden), setOf(allowed)))
+        listOf("allowed", "hidden", "personal").forEach { name -> File(root, name).mkdirs() }
+
+        assertEquals(File(root, "allowed"), restricted.resolve(StoragePath("allowed")))
+        assertEquals(File(root, "personal"), restricted.resolve(StoragePath("personal")))
+        assertEquals(null, restricted.resolveIfAccessible(StoragePath("hidden")))
+        assertEquals(null, restricted.resolveIfAccessible(StoragePath("hidden/saved/path")))
+        assertEquals(false, restricted.isReserved(StoragePath("personal/hidden")))
+    }
+
+    @Test(expected = IOException::class)
+    fun `a granted feature folder cannot be deleted`() {
+        val allowed = FileManagerFolder("allowed")
+        val restricted = InternalFileSource(root, FileManagerFolders(setOf(allowed), setOf(allowed)))
+        File(root, "allowed").mkdirs()
+
+        assertEquals(File(root, "allowed/file.txt"), restricted.resolveForDeletion(StoragePath("allowed/file.txt")))
+        restricted.resolveForDeletion(StoragePath("allowed"))
+    }
+
+    @Test
+    fun `an ungranted folder name stays reserved even when it does not exist`() {
+        val hidden = FileManagerFolder("hidden")
+        val restricted = InternalFileSource(root, FileManagerFolders(known = setOf(hidden)))
+
+        assertTrue(restricted.isReserved(StoragePath("hidden")))
+        assertEquals("hidden (1)", restricted.uniqueChild(restricted.resolve(StoragePath.ROOT), "hidden").name)
+    }
+
+    @Test
+    fun `an alias to a hidden folder cannot be resolved`() {
+        val hidden = FileManagerFolder("hidden")
+        val restricted = InternalFileSource(root, FileManagerFolders(known = setOf(hidden)))
+        val hiddenDirectory = File(restricted.resolve(StoragePath.ROOT), "hidden").apply { mkdir() }
+        val link = File(root, "alias").toPath()
+        val created = runCatching { Files.createSymbolicLink(link, hiddenDirectory.toPath()) }.isSuccess
+        assumeTrue("symlinks aren't available here", created)
+
+        assertEquals(null, restricted.resolveIfAccessible(StoragePath("alias")))
+        assertEquals(null, restricted.resolveIfAccessible(StoragePath("alias/secret.txt")))
     }
 
     @Test

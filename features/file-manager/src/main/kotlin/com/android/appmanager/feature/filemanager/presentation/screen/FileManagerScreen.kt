@@ -96,6 +96,7 @@ internal fun FileManagerScreen(
             if (selection != null) {
                 SelectionTopBar(
                     selectedCount = selection.count,
+                    canDeleteSelection = state.canDeleteSelection,
                     isActionsEnabled = !state.isBusy,
                     menu = state.menu,
                     actions = actions
@@ -177,6 +178,7 @@ private fun BrowseTopBar(
 @Composable
 private fun SelectionTopBar(
     selectedCount: Int,
+    canDeleteSelection: Boolean,
     isActionsEnabled: Boolean,
     menu: MenuUi,
     actions: FileManagerActions
@@ -190,7 +192,7 @@ private fun SelectionTopBar(
         navigationContentDescription = stringResource(R.string.fm_close_selection),
         actions = {
             if (menu.canDelete) {
-                IconButton(onClick = actions::onDeleteSelectedClick, enabled = isActionsEnabled) {
+                IconButton(onClick = actions::onDeleteSelectedClick, enabled = isActionsEnabled && canDeleteSelection) {
                     Icon(
                         imageVector = AppIcons.Delete,
                         contentDescription = stringResource(R.string.fm_delete_selected)

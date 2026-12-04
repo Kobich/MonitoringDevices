@@ -9,7 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.android.appmanager.feature.filemanager.FileStorage
+import com.android.appmanager.feature.filemanager.FileManagerAction
+import com.android.appmanager.feature.filemanager.FileManagerOptions
 import com.android.appmanager.feature.filemanager.R
 import com.android.appmanager.feature.filemanager.data.repository.FileStorageRepository
 import com.android.appmanager.feature.filemanager.domain.interactor.FileManagerInteractor
@@ -47,7 +48,7 @@ import kotlinx.coroutines.launch
  */
 @HiltViewModel(assistedFactory = FileManagerViewModel.Factory::class)
 internal class FileManagerViewModel @AssistedInject constructor(
-    @Assisted private val storage: FileStorage,
+    @Assisted options: FileManagerOptions,
     @ApplicationContext context: Context,
     repositoryFactory: FileStorageRepository.Factory,
     rules: FileAccessRules,
@@ -55,7 +56,12 @@ internal class FileManagerViewModel @AssistedInject constructor(
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel(), FileManagerActions {
 
-    private val interactor = FileManagerInteractor(repositoryFactory.create(storage.directory(context)))
+    private val storage = options.storage
+    private val folders = options.folders
+    private val enabledActions = options.enabledActions.toSet()
+    private val interactor = FileManagerInteractor(
+        repositoryFactory.create(storage.directory(context), context.filesDir, folders)
+    )
 
     // Kept in SavedStateHandle to survive process death, e.g. while a system picker is open.
     private var currentPath: StoragePath
@@ -78,9 +84,9 @@ internal class FileManagerViewModel @AssistedInject constructor(
 
     var uiState by mutableStateOf(
         FileManagerUiState(
-            title = uiMapper.title(currentPath),
-            breadcrumbs = uiMapper.breadcrumbs(currentPath),
-            isRoot = currentPath.isRoot,
+            title = uiMapper.title(StoragePath.ROOT),
+            breadcrumbs = uiMapper.breadcrumbs(StoragePath.ROOT),
+            isRoot = true,
             entries = emptyList(),
             isLoading = true,
             isBusy = false,
@@ -163,7 +169,7 @@ internal class FileManagerViewModel @AssistedInject constructor(
 
     override fun onDeleteSelectedClick() {
         val entries = selectedEntries()
-        if (entries.isEmpty()) return
+        if (entries.isEmpty() || entries.any(FileEntryUi::isProtectedFolder)) return
 
         withAccess(FileAction.DELETE) {
             uiState = uiState.copy(pendingDeletion = uiMapper.deletion(entries))
@@ -199,12 +205,22 @@ internal class FileManagerViewModel @AssistedInject constructor(
 
     override fun onImportFilesClick() {
         logClick("import_files", "menu_item", "Import files")
-        withAccess(FileAction.IMPORT) { uiState = uiState.copy(picker = PickerUi.ImportFiles) }
+        withAccess(FileAction.IMPORT) { requestImport(PickerUi.ImportFiles) }
     }
 
     override fun onImportFolderClick() {
         logClick("import_folder", "menu_item", "Import folder")
-        withAccess(FileAction.IMPORT) { uiState = uiState.copy(picker = PickerUi.ImportFolder) }
+        withAccess(FileAction.IMPORT) { requestImport(PickerUi.ImportFolder) }
+    }
+
+    private fun requestImport(picker: PickerUi) {
+        savedStateHandle[KEY_PENDING_IMPORT] = currentPath.value
+        uiState = uiState.copy(picker = picker)
+    }
+
+    private fun takePendingImport(): StoragePath? {
+        val path = savedStateHandle.remove<String>(KEY_PENDING_IMPORT)
+        return path?.takeIf { FileManagerAction.Import in enabledActions }?.let(::StoragePath)
     }
 
     fun onPickerShown() {
@@ -212,21 +228,22 @@ internal class FileManagerViewModel @AssistedInject constructor(
     }
 
     fun onPickerUnavailable() {
+        savedStateHandle.remove<String>(KEY_PENDING_IMPORT)
         pendingExportPaths = emptyList()
         uiState = uiState.copy(message = uiMapper.text(R.string.fm_no_picker))
     }
 
     fun onImportFilesPicked(uris: List<Uri>) {
+        val destination = takePendingImport() ?: return
         if (uris.isEmpty()) return
-        val destination = currentPath
         runOperation(R.string.fm_import_failed) {
             uiMapper.importedText(interactor.importFiles(uris, destination))
         }
     }
 
     fun onImportFolderPicked(uri: Uri?) {
+        val destination = takePendingImport() ?: return
         uri ?: return
-        val destination = currentPath
         runOperation(R.string.fm_import_failed) {
             uiMapper.importedText(interactor.importDirectory(uri, destination))
         }
@@ -247,7 +264,7 @@ internal class FileManagerViewModel @AssistedInject constructor(
     private fun takePendingExport(): List<StoragePath>? {
         val paths = pendingExportPaths.takeIf { it.isNotEmpty() }
         pendingExportPaths = emptyList()
-        return paths
+        return paths?.takeIf { FileManagerAction.Export in enabledActions }
     }
 
     private fun export(block: suspend () -> TransferSummary) {
@@ -260,8 +277,10 @@ internal class FileManagerViewModel @AssistedInject constructor(
     }
 
     override fun onDeleteConfirm() {
+        if (FileManagerAction.Delete !in enabledActions) return
         logClick("delete_confirm", "dialog_button", "Delete")
         val entries = uiState.pendingDeletion?.entries ?: return
+        if (entries.any(FileEntryUi::isProtectedFolder)) return
         uiState = uiState.copy(pendingDeletion = null, selection = null)
 
         runOperation(R.string.fm_delete_failed) {
@@ -280,6 +299,7 @@ internal class FileManagerViewModel @AssistedInject constructor(
     }
 
     override fun onCreateDirectoryConfirm(name: String) {
+        if (!uiState.menu.canCreateFolder || uiState.createDirectoryDialog == null) return
         logClick("create_folder_confirm", "dialog_button", "Create")
         val parent = currentPath
         runOperation(R.string.fm_create_folder_failed) {
@@ -315,6 +335,13 @@ internal class FileManagerViewModel @AssistedInject constructor(
 
     /** Runs [run] if the config has [action], after its password if it has one. */
     private fun withAccess(action: FileAction, run: () -> Unit) {
+        val actionEnabled = when (action) {
+            FileAction.IMPORT -> uiState.menu.canImport
+            FileAction.EXPORT -> uiState.menu.canExport
+            FileAction.DELETE -> uiState.menu.canDelete
+        }
+        if (!actionEnabled) return
+
         when (val access = config?.access(action) ?: ActionAccess.Hidden) {
             ActionAccess.Allowed -> run()
             ActionAccess.Hidden -> Unit
@@ -334,10 +361,10 @@ internal class FileManagerViewModel @AssistedInject constructor(
         this.config = config
 
         val menu = MenuUi(
-            canImport = config.access(FileAction.IMPORT) != ActionAccess.Hidden,
-            canExport = config.access(FileAction.EXPORT) != ActionAccess.Hidden,
-            canDelete = config.access(FileAction.DELETE) != ActionAccess.Hidden,
-            canCreateFolder = true
+            canImport = FileManagerAction.Import in enabledActions && config.access(FileAction.IMPORT) != ActionAccess.Hidden,
+            canExport = FileManagerAction.Export in enabledActions && config.access(FileAction.EXPORT) != ActionAccess.Hidden,
+            canDelete = FileManagerAction.Delete in enabledActions && config.access(FileAction.DELETE) != ActionAccess.Hidden,
+            canCreateFolder = FileManagerAction.CreateFolder in enabledActions
         )
         val deleteChanged = previous?.access(FileAction.DELETE) != config.access(FileAction.DELETE)
         pendingAction = null
@@ -399,7 +426,11 @@ internal class FileManagerViewModel @AssistedInject constructor(
         val isSameFolder = content.path == currentPath
         currentPath = content.path
 
-        val entries = content.entries.map(uiMapper::toUi).withAccess()
+        val entries = content.entries.map { entry ->
+            uiMapper.toUi(entry).copy(
+                isProtectedFolder = content.path.isRoot && entry.path.name in folders.reservedNames
+            )
+        }.withAccess()
         // A refresh keeps the selection of items that still exist; another folder resets it.
         val selection = uiState.selection
             ?.takeIf { isSameFolder }
@@ -448,11 +479,12 @@ internal class FileManagerViewModel @AssistedInject constructor(
 
     @AssistedFactory
     interface Factory {
-        fun create(storage: FileStorage): FileManagerViewModel
+        fun create(options: FileManagerOptions): FileManagerViewModel
     }
 
     private companion object {
         const val KEY_CURRENT_PATH = "file_manager.current_path"
+        const val KEY_PENDING_IMPORT = "file_manager.pending_import"
         const val KEY_PENDING_EXPORT = "file_manager.pending_export"
     }
 }
