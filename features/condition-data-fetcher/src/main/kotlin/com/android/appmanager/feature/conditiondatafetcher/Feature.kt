@@ -5,7 +5,9 @@ enum class SourceId {
     GEO,
     WIFI_FOUND,
     BT_FOUND,
-    BT_CONNECTED
+    BT_CONNECTED,
+    NFC,
+    RFID
 }
 
 /** Common parent, so the data and the condition side of one feature share the same id. */

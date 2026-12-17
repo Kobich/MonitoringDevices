@@ -7,6 +7,7 @@ Android-проект: фичи для работы с устройством и 
 
 | Модуль | Описание |
 |---|---|
+| [`:core:flipper`](core/flipper/README.md) | Связь с Flipper Zero по BLE и протокол RPC из `:core:flipper-proto`. |
 | [`:core:common-ui`](core/common-ui/README.md) | Тема, значки, общие Compose-компоненты и окна, витрина UI. |
 | [`:core:document:api`](core/document/api/README.md) | Контракт чтения документов: PDF, офисные форматы, текст, картинки, аудио, видео. |
 | [`:core:document:impl`](core/document/impl/README.md) | Его реализация: OpenDocument.core и системные API Android. |
@@ -14,7 +15,7 @@ Android-проект: фичи для работы с устройством и 
 | [`:features:file-manager`](features/file-manager/README.md) | Файловый менеджер приватного хранилища: импорт, экспорт, папки. Общая статья о работе с файлами — [WIKI.md](features/file-manager/WIKI.md). |
 | [`:features:document-viewer`](features/document-viewer/README.md) | Просмотр документов, прочитанных `:core:document`. |
 | [`:features:nearby-scanner`](features/nearby-scanner/README.md) | Сканеры Wi-Fi и Bluetooth и их Compose-экраны. |
-| [`:features:condition-data-fetcher`](features/condition-data-fetcher/README.md) | Данные об окружении и проверка старт-условий: время, гео, Wi-Fi, Bluetooth. |
+| [`:features:condition-data-fetcher`](features/condition-data-fetcher/README.md) | Данные об окружении и проверка старт-условий: время, гео, Wi-Fi, Bluetooth, сохранённые NFC и RFID. |
 | [`:app`](app/README.md) | Хост: главный экран, навигация, DI. |
 
 Имя модуля через дефис совпадает с последней частью пакета без дефисов: `:features:document-viewer` —
@@ -33,10 +34,18 @@ NavHost(navController = navController, startDestination = "home") {
 }
 ```
 
-Сборка и тесты:
+## Сборка и тесты
+
+Перед первой синхронизацией Gradle и после обновления ссылки на FlipperZeroKit выполните команду из корня проекта.
 
 ```bash
-./gradlew :app:assembleDebug \
+git submodule update --init vendor/FlipperZeroKit
+```
+
+[Проверка сохранённых меток на Flipper Zero](core/flipper/README.md)
+
+```bash
+./gradlew :app:assembleDebug :app:testDebugUnitTest \
     :core:document:impl:testDebugUnitTest :features:file-manager:testDebugUnitTest \
     :features:nearby-scanner:testDebugUnitTest :features:condition-data-fetcher:testDebugUnitTest
 ```

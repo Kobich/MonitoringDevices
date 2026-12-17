@@ -1,6 +1,21 @@
 package com.engboost.monitoringdevices.featuretest
 
 import android.Manifest
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import com.android.appmanager.feature.conditiondatafetcher.FeatureMediator
+import com.android.appmanager.feature.conditiondatafetcher.NfcCondition
+import com.android.appmanager.feature.conditiondatafetcher.RfidCondition
+import com.android.appmanager.feature.conditiondatafetcher.SourceId
+import com.android.appmanager.feature.conditiondatafetcher.TagId
+import dev.flipper.api.Flipper
+import dev.flipper.api.model.BleDevice
+import dev.flipper.api.model.KnownDevicesResult
+import dev.flipper.api.model.RpcStatus
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -79,6 +94,7 @@ fun FeatureTestScreen() {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             PermissionsCard()
+            FlipperCards()
 
             FeatureCard(title = "Wi-Fi networks") {
                 var names by remember { mutableStateOf("") }
@@ -271,4 +287,63 @@ private fun nowShifted(hours: Long): String {
         .plusHours(hours)
         .truncatedTo(ChronoUnit.SECONDS)
         .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+}
+
+@Composable
+private fun FlipperCards() {
+    val context = LocalContext.current.applicationContext
+    val client = remember { Flipper.create(context) }
+    val mediator = remember(client) { FeatureMediator(context, FlipperSavedTags(client)) }
+    val connection by client.connection.collectAsState()
+    val rpc by client.rpcStatus.collectAsState()
+    LaunchedEffect(client) {
+        try {
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable) { client.close() }
+        }
+    }
+
+    FeatureCard(title = "Flipper Zero") {
+        var devices by remember { mutableStateOf(emptyList<BleDevice>()) }
+        Text("$connection · RPC $rpc")
+        FeatureAction("Show known BLE devices") {
+            when (val result = client.getKnownDevices()) {
+                is KnownDevicesResult.Available -> {
+                    devices = result.devices.map { it.device }
+                    devices.size
+                }
+                is KnownDevicesResult.Failed -> {
+                    devices = emptyList()
+                    result.reason
+                }
+            }
+        }
+        devices.forEach { device ->
+            key(device.address) {
+                FeatureAction("Connect ${device.name} (${device.address})") { client.connect(device) }
+            }
+        }
+        FeatureAction("Disconnect") { client.disconnect() }
+    }
+
+    if (rpc == RpcStatus.ACTIVE) key(connection) {
+        FeatureCard(title = "Saved NFC") {
+            var input by remember { mutableStateOf("") }
+            NamesField(input, { input = it }, "Device type|UID")
+            FeatureAction("getData") { mediator.getData(SourceId.NFC) }
+            FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(NfcCondition(input.toTagIds())) }
+        }
+        FeatureCard(title = "Saved RFID") {
+            var input by remember { mutableStateOf("") }
+            NamesField(input, { input = it }, "Key type|Data")
+            FeatureAction("getData") { mediator.getData(SourceId.RFID) }
+            FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(RfidCondition(input.toTagIds())) }
+        }
+    }
+}
+
+private fun String.toTagIds() = toNames().map {
+    require('|' in it) { "Expected type|hex" }
+    TagId(it.substringBefore('|').trim(), it.substringAfter('|').trim())
 }

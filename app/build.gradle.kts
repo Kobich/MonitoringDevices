@@ -42,6 +42,7 @@ android {
 
 dependencies {
     implementation(project(":core:common-ui"))
+    implementation(project(":core:flipper"))
     implementation(project(":features:file-manager"))
     implementation(project(":features:document-viewer"))
     implementation(project(":core:document:impl"))

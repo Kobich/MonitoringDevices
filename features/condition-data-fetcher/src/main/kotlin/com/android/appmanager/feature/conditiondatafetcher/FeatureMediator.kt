@@ -16,17 +16,22 @@ class FeatureMediator(
     private val geo: LocationFeature,
     private val wifiFound: WifiNetworksFeature,
     private val btFound: NearbyBluetoothDevicesFeature,
-    private val btConnected: BluetoothConnectedDevicesFeature
+    private val btConnected: BluetoothConnectedDevicesFeature,
+    savedTags: SavedTagsProvider? = null
 ) {
-    constructor(context: Context) : this(
+    constructor(context: Context, savedTags: SavedTagsProvider? = null) : this(
         time = TimeFeature(context),
         geo = LocationFeature(context),
         wifiFound = WifiNetworksFeature(context),
         btFound = NearbyBluetoothDevicesFeature(context),
-        btConnected = BluetoothConnectedDevicesFeature(context)
+        btConnected = BluetoothConnectedDevicesFeature(context),
+        savedTags = savedTags
     )
 
-    val features: Map<SourceId, Feature> = listOf(time, geo, wifiFound, btFound, btConnected).associateBy { it.getId() }
+    private val nfc = SavedTagsFeature.nfc(savedTags)
+    private val rfid = SavedTagsFeature.rfid(savedTags)
+
+    val features: Map<SourceId, Feature> = listOf(time, geo, wifiFound, btFound, btConnected, nfc, rfid).associateBy { it.getId() }
 
     suspend fun getData(id: SourceId): DataType? = when (id) {
         SourceId.TIME -> time.getData()
@@ -34,6 +39,8 @@ class FeatureMediator(
         SourceId.WIFI_FOUND -> wifiFound.getData()
         SourceId.BT_FOUND -> btFound.getData()
         SourceId.BT_CONNECTED -> btConnected.getData()
+        SourceId.NFC -> nfc.getData()
+        SourceId.RFID -> rfid.getData()
     }
 
     suspend fun isMeetsCondition(input: ConditionInput): ConditionResult = when (input) {
@@ -42,5 +49,7 @@ class FeatureMediator(
         is WifiFoundCondition -> wifiFound.isMeetsCondition(input)
         is BtFoundCondition -> btFound.isMeetsCondition(input)
         is BtConnectedCondition -> btConnected.isMeetsCondition(input)
+        is NfcCondition -> nfc.isMeetsCondition(input)
+        is RfidCondition -> rfid.isMeetsCondition(input)
     }
 }

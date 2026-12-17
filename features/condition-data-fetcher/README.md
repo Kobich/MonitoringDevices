@@ -4,7 +4,7 @@
 
 ## Описание
 
-Модуль отдаёт данные из пяти источников — время, координаты, видимые Wi-Fi-сети, Bluetooth-устройства рядом и подключённые Bluetooth-устройства — и проверяет, выполняется ли по ним старт-условие. Каждая проверка отвечает `True`, `False` или `Unknown` с причиной, почему ответить нельзя: нет разрешения, источник выключен, данных нет и т.д.
+Модуль отдаёт данные из семи источников — время, координаты, видимые Wi-Fi-сети, Bluetooth-устройства рядом, подключённые Bluetooth-устройства и списки NFC и RFID на Flipper Zero — и проверяет, выполняется ли по ним старт-условие. Каждая проверка отвечает `True`, `False` или `Unknown` с причиной, почему ответить нельзя: нет разрешения, источник выключен, данных нет и т.д.
 
 Модуль сам не работает в фоне и не запрашивает разрешения: это задача приложения. Работу с фичами удобнее всего вести через `FeatureMediator` — одну точку входа для всех источников.
 
@@ -80,7 +80,7 @@ implementation(project(":manager-kit:features:condition-data-fetcher"))
 
 | Метод | Описание |
 |---|---|
-| `Feature.getId(): SourceId` | Идентификатор фичи: `TIME`, `GEO`, `WIFI_FOUND`, `BT_FOUND`, `BT_CONNECTED` |
+| `Feature.getId(): SourceId` | Идентификатор фичи: `TIME`, `GEO`, `WIFI_FOUND`, `BT_FOUND`, `BT_CONNECTED`, `NFC`, `RFID` |
 | `DataFeature.getData(): T?` | Данные источника или `null`, если получить их нельзя |
 | `ConditionFeature.isMeetsCondition(input: P): ConditionResult` | Проверка условия: `True`, `False` или `Unknown(reason)` |
 
@@ -103,6 +103,8 @@ implementation(project(":manager-kit:features:condition-data-fetcher"))
 | `WifiNetworksFeature` | `WIFI_FOUND` | `WifiFoundCondition(networks: List<WifiNetworkCondition(name, bssid?)>)` | `WifiFoundData(networks: List<WifiNetwork>)` — из системного кеша | мгновенно, скан не запускает |
 | `NearbyBluetoothDevicesFeature` | `BT_FOUND` | `BtFoundCondition(names: List<String>)` | `BtFoundData(devices: List<NearbyBluetoothDevice>)` | скан до 10 сек, не чаще раза в 30 сек |
 | `BluetoothConnectedDevicesFeature` | `BT_CONNECTED` | `BtConnectedCondition(names: List<String>)` | `BtConnectedData(devices: List<BluetoothConnectedDevice>)` | до 2 сек на профиль |
+| `SavedTagsFeature.nfc` | `NFC` | `NfcCondition(tags: List<TagId>)` | `SavedTagsData` | зависит от числа и размера файлов |
+| `SavedTagsFeature.rfid` | `RFID` | `RfidCondition(tags: List<TagId>)` | `SavedTagsData` | зависит от числа и размера файлов |
 
 Условие выполняется, если подходит **хотя бы одно** значение из списка. Пустой список сразу даёт `False`, данные при этом не читаются.
 
@@ -118,10 +120,24 @@ Wi-Fi-сеть подходит, если совпало имя; `bssid` про�
 | `SOURCE_DISABLED` | выключен Wi-Fi, Bluetooth, геолокация или все её источники | Wi-Fi, Bluetooth, Location |
 | `SOURCE_UNAVAILABLE` | на устройстве нет нужного железа или сервиса | все, кроме Time |
 | `TOO_FREQUENT` | предыдущий скан запущен меньше 30 сек назад | Nearby Bluetooth |
-| `READ_FAILED` | система вернула ошибку при чтении или скане | Bluetooth |
+| `READ_FAILED` | система вернула ошибку при чтении или скане | Bluetooth, NFC, RFID |
 | `NO_DATA` | данных нет: кеш Wi-Fi пуст, нет ни одной координаты не старше 2 минут | Wi-Fi, Location |
 | `NOT_ACCURATE_ENOUGH` | пользователь у границы зоны, погрешность не даёт решить | Location |
 | `NOT_VERIFIED` | есть только время, выставленное вручную, и оно внутри хотя бы одного периода | Time |
+
+### Сохранённые метки
+
+Приложение передаёт реализацию `SavedTagsProvider` в `FeatureMediator`. Без неё остальные источники работают как обычно. Каждый запрос читает текущее содержимое одного каталога. Наличие записи в памяти Flipper ничего не говорит о физическом присутствии метки.
+
+```kotlin
+val mediator = FeatureMediator(context, FlipperSavedTags(client))
+val nfc = mediator.getData(SourceId.NFC) as? SavedTagsData
+val rfid = mediator.isMeetsCondition(RfidCondition(listOf(TagId("EM4100", "00 11 22 33 44"))))
+```
+
+У каждой записи есть путь и идентификатор. Для NFC сравниваются `Device type` и `UID`, для RFID — `Key type` и `Data`. Регистр и разделители байтов (пробелы, дефисы, двоеточия) не влияют на сравнение. Начальные нули важны. Имя файла в сравнении не участвует.
+
+Если нет соединения, `getData` возвращает `null`, проверка непустого условия даёт `Unknown(SOURCE_UNAVAILABLE)`. Ошибка чтения корневой папки даёт `null` и `Unknown(READ_FAILED)`. При частичном чтении `complete = false`. Совпадение даёт `True`, отсутствие совпадений при неполном чтении — `Unknown(READ_FAILED)`. Для успешно прочитанной пустой папки результат `False`.
 
 ### LocationFeature
 

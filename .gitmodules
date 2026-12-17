@@ -1,0 +1,4 @@
+[submodule "FlipperZeroKit"]
+	path = vendor/FlipperZeroKit
+	url = https://github.com/Kobich/FlipperZeroKit.git
+	branch = codex/saved-tags-upload-guard

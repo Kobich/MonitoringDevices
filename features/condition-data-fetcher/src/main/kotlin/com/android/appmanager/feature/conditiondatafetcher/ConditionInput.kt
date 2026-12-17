@@ -59,3 +59,7 @@ data class WifiNetworkCondition(
 data class BtFoundCondition(val names: List<String>) : ConditionInput
 
 data class BtConnectedCondition(val names: List<String>) : ConditionInput
+
+data class NfcCondition(val tags: List<TagId>) : ConditionInput
+
+data class RfidCondition(val tags: List<TagId>) : ConditionInput
