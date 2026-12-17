@@ -1,10 +1,10 @@
-package com.engboost.monitoringdevices.featuretest
+package com.engboost.monitoringdevices.flipper
 
-import com.android.appmanager.feature.conditiondatafetcher.SavedTag
-import com.android.appmanager.feature.conditiondatafetcher.SavedTagsData
-import com.android.appmanager.feature.conditiondatafetcher.SavedTagsProvider
-import com.android.appmanager.feature.conditiondatafetcher.TagId
-import com.android.appmanager.feature.conditiondatafetcher.TagKind
+import com.android.appmanager.feature.conditiondatafetcher.NfcData
+import com.android.appmanager.feature.conditiondatafetcher.RfidData
+import com.android.appmanager.feature.conditiondatafetcher.flipper.FlipperTagSource
+import com.android.appmanager.feature.conditiondatafetcher.nfc.NfcTag
+import com.android.appmanager.feature.conditiondatafetcher.rfid.RfidTag
 import dev.flipper.api.Flipper
 import dev.flipper.api.model.BleConnectionState
 import dev.flipper.api.model.RpcStatus
@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
-class FlipperSavedTags(private val client: Flipper) : SavedTagsProvider {
+class FlipperSavedTags(private val client: Flipper) : FlipperTagSource {
     private val lock = Mutex()
 
     private fun address(): String? {
@@ -26,11 +26,21 @@ class FlipperSavedTags(private val client: Flipper) : SavedTagsProvider {
         return (client.connection.value as? BleConnectionState.Connected)?.device?.address
     }
 
-    override suspend fun read(kind: TagKind): SavedTagsData? {
+    override suspend fun readNfc(): NfcData? =
+        read("/ext/nfc", ".nfc", ::parseNfc)?.let { NfcData(it.tags, it.complete) }
+
+    override suspend fun readRfid(): RfidData? =
+        read("/ext/lfrfid", ".rfid", ::parseRfid)?.let { RfidData(it.tags, it.complete) }
+
+    private suspend fun <T> read(
+        root: String,
+        extension: String,
+        parse: (String, String) -> T
+    ): DirectoryResult<T>? {
         val device = address() ?: return null
         return lock.withLock {
             withContext(Dispatchers.IO) {
-                readDirectory(kind, { client.listFiles(it, expectedDeviceAddress = device) }) { path, size ->
+                readDirectory(root, extension, parse, { client.listFiles(it, expectedDeviceAddress = device) }) { path, size ->
                     val buffer = ByteArrayOutputStream()
                     val result = client.downloadFile(path, buffer, expectedDeviceAddress = device) { progress ->
                         check(progress.totalBytes == size) { "File changed during inventory" }
@@ -45,21 +55,21 @@ class FlipperSavedTags(private val client: Flipper) : SavedTagsProvider {
 
 private const val MAX_FILE_SIZE = 1024L * 1024
 
-internal suspend fun readDirectory(
-    kind: TagKind,
+internal data class DirectoryResult<T>(val tags: List<T>, val complete: Boolean)
+
+internal suspend fun <T> readDirectory(
+    root: String,
+    extension: String,
+    parse: (String, String) -> T,
     list: suspend (String) -> List<StorageEntry>,
     download: suspend (String, Long) -> String
-): SavedTagsData {
-    val (root, extension) = when (kind) {
-        TagKind.NFC -> "/ext/nfc" to ".nfc"
-        TagKind.RFID -> "/ext/lfrfid" to ".rfid"
-    }
+): DirectoryResult<T> {
     val directories = ArrayDeque<String>()
     directories.add(root)
-    val tags = mutableListOf<SavedTag>()
+    val tags = mutableListOf<T>()
     var complete = true
 
-    suspend fun <T> attempt(operation: suspend () -> T): T? = try {
+    suspend fun <R> attempt(operation: suspend () -> R): R? = try {
         currentCoroutineContext().ensureActive()
         operation()
     } catch (error: CancellationException) {
@@ -87,20 +97,25 @@ internal suspend fun readDirectory(
             } else {
                 attempt {
                     require(entry.sizeBytes in 1..MAX_FILE_SIZE)
-                    val id = parseId(kind, download(path, entry.sizeBytes))
-                    tags.add(SavedTag(path, id))
+                    tags.add(parse(path, download(path, entry.sizeBytes)))
                 }
             }
         }
     }
-    return SavedTagsData(tags, complete)
+    return DirectoryResult(tags, complete)
 }
 
-private fun parseId(kind: TagKind, text: String): TagId {
-    val (format, type, value) = when (kind) {
-        TagKind.NFC -> Triple("Flipper NFC device", "Device type", "UID")
-        TagKind.RFID -> Triple("Flipper RFID key", "Key type", "Data")
-    }
+internal fun parseNfc(path: String, text: String): NfcTag {
+    val fields = parseFields(text, "Flipper NFC device", "Device type", "UID")
+    return NfcTag(path, fields.getValue("Device type"), fields.getValue("UID"))
+}
+
+internal fun parseRfid(path: String, text: String): RfidTag {
+    val fields = parseFields(text, "Flipper RFID key", "Key type", "Data")
+    return RfidTag(path, fields.getValue("Key type"), fields.getValue("Data"))
+}
+
+private fun parseFields(text: String, format: String, type: String, value: String): Map<String, String> {
     val fields = mutableMapOf<String, String>()
     for (line in text.lineSequence()) {
         val key = line.substringBefore(':').trim()
@@ -109,5 +124,5 @@ private fun parseId(kind: TagKind, text: String): TagId {
         }
     }
     require(fields["Filetype"] == format)
-    return TagId(fields.getValue(type), fields.getValue(value))
+    return fields
 }

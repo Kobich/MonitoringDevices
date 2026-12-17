@@ -3,7 +3,10 @@ package com.android.appmanager.feature.conditiondatafetcher
 import android.content.Context
 import com.android.appmanager.feature.conditiondatafetcher.bluetooth.BluetoothConnectedDevicesFeature
 import com.android.appmanager.feature.conditiondatafetcher.bluetooth.NearbyBluetoothDevicesFeature
+import com.android.appmanager.feature.conditiondatafetcher.flipper.FlipperTagSource
 import com.android.appmanager.feature.conditiondatafetcher.location.LocationFeature
+import com.android.appmanager.feature.conditiondatafetcher.nfc.NfcFeature
+import com.android.appmanager.feature.conditiondatafetcher.rfid.RfidFeature
 import com.android.appmanager.feature.conditiondatafetcher.time.TimeFeature
 import com.android.appmanager.feature.conditiondatafetcher.wifi.WifiNetworksFeature
 
@@ -17,21 +20,22 @@ class FeatureMediator(
     private val wifiFound: WifiNetworksFeature,
     private val btFound: NearbyBluetoothDevicesFeature,
     private val btConnected: BluetoothConnectedDevicesFeature,
-    savedTags: SavedTagsProvider? = null
+    private val nfc: NfcFeature,
+    private val rfid: RfidFeature
 ) {
-    constructor(context: Context, savedTags: SavedTagsProvider? = null) : this(
+    constructor(context: Context, flipper: FlipperTagSource? = null) : this(
         time = TimeFeature(context),
         geo = LocationFeature(context),
         wifiFound = WifiNetworksFeature(context),
         btFound = NearbyBluetoothDevicesFeature(context),
         btConnected = BluetoothConnectedDevicesFeature(context),
-        savedTags = savedTags
+        nfc = NfcFeature(flipper),
+        rfid = RfidFeature(flipper)
     )
 
-    private val nfc = SavedTagsFeature.nfc(savedTags)
-    private val rfid = SavedTagsFeature.rfid(savedTags)
-
-    val features: Map<SourceId, Feature> = listOf(time, geo, wifiFound, btFound, btConnected, nfc, rfid).associateBy { it.getId() }
+    val features: Map<SourceId, Feature> = listOf(
+        time, geo, wifiFound, btFound, btConnected, nfc, rfid
+    ).associateBy { it.getId() }
 
     suspend fun getData(id: SourceId): DataType? = when (id) {
         SourceId.TIME -> time.getData()

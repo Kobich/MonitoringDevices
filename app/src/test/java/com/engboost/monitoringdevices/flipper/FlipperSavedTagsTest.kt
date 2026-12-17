@@ -1,7 +1,7 @@
-package com.engboost.monitoringdevices.featuretest
+package com.engboost.monitoringdevices.flipper
 
-import com.android.appmanager.feature.conditiondatafetcher.TagId
-import com.android.appmanager.feature.conditiondatafetcher.TagKind
+import com.android.appmanager.feature.conditiondatafetcher.nfc.NfcTag
+import com.android.appmanager.feature.conditiondatafetcher.rfid.RfidTag
 import dev.flipper.api.model.StorageEntry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -11,7 +11,7 @@ class FlipperSavedTagsTest {
     private fun file(name: String) = StorageEntry(name, false, 100)
 
     @Test fun nestedNfcSkipsShadowAndOtherFormats() = runBlocking {
-        val data = readDirectory(TagKind.NFC, { path ->
+        val data = readDirectory("/ext/nfc", ".nfc", ::parseNfc, { path ->
             when (path) {
                 "/ext/nfc" -> listOf(StorageEntry("folder", true, 0), file("a.shd"), file("b.rfid"))
                 "/ext/nfc/folder" -> listOf(file("a.NFC"))
@@ -22,11 +22,11 @@ class FlipperSavedTagsTest {
             "Filetype: Flipper NFC device\r\nVersion: 4\r\n# UID\r\nDevice type: UID\r\nUID: 01 02 03 04\r\n"
         }
         assertTrue(data.complete)
-        assertEquals(TagId("UID", "01 02 03 04"), data.tags.single().id)
+        assertEquals(NfcTag("/ext/nfc/folder/a.NFC", "UID", "01 02 03 04"), data.tags.single())
     }
 
     @Test fun retainsGoodRfidFilesOnPartialFailure() = runBlocking {
-        val data = readDirectory(TagKind.RFID, { path ->
+        val data = readDirectory("/ext/lfrfid", ".rfid", ::parseRfid, { path ->
             assertEquals("/ext/lfrfid", path)
             listOf(file("bad.rfid"), file("broken.rfid"), file("../escape.rfid"), file("good.rfid"))
         }) { path, _ ->
@@ -38,6 +38,6 @@ class FlipperSavedTagsTest {
             }
         }
         assertFalse(data.complete)
-        assertEquals(TagId("EM4100", "01 02 03 04 05"), data.tags.single().id)
+        assertEquals(RfidTag("/ext/lfrfid/good.rfid", "EM4100", "01 02 03 04 05"), data.tags.single())
     }
 }

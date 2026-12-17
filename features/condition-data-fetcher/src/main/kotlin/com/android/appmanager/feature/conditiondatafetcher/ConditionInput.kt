@@ -1,5 +1,6 @@
 package com.android.appmanager.feature.conditiondatafetcher
 
+import com.android.appmanager.feature.conditiondatafetcher.flipper.tagKey
 import com.android.appmanager.feature.conditiondatafetcher.location.GeoZone
 import java.time.Instant
 import java.time.ZonedDateTime
@@ -60,6 +61,14 @@ data class BtFoundCondition(val names: List<String>) : ConditionInput
 
 data class BtConnectedCondition(val names: List<String>) : ConditionInput
 
-data class NfcCondition(val tags: List<TagId>) : ConditionInput
+data class NfcTagCondition(val deviceType: String, val uid: String) {
+    internal val key = tagKey(deviceType, uid)
+}
 
-data class RfidCondition(val tags: List<TagId>) : ConditionInput
+data class NfcCondition(val tags: List<NfcTagCondition>) : ConditionInput
+
+data class RfidTagCondition(val keyType: String, val data: String) {
+    internal val key = tagKey(keyType, data)
+}
+
+data class RfidCondition(val tags: List<RfidTagCondition>) : ConditionInput

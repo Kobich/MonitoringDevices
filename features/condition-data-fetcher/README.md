@@ -14,14 +14,17 @@
 condition-data-fetcher/
 ├── src/main/kotlin/com/android/appmanager/feature/conditiondatafetcher/
 │   ├── Feature.kt              # Общие интерфейсы, SourceId, ConditionResult, UnknownReason
-│   ├── DataType.kt             # Данные getData: TimeData, GeoData, WifiFoundData, BtFoundData, BtConnectedData
+│   ├── DataType.kt             # Данные getData: TimeData, GeoData, WifiFoundData, BtFoundData, BtConnectedData, NfcData, RfidData
 │   ├── ConditionInput.kt       # Входы isMeetsCondition: TimeCondition, GeoCondition, WifiFoundCondition, ...
 │   ├── FeatureMediator.kt      # Единая точка входа ко всем фичам
 │   ├── time/                   # TimeFeature, TimeSource
 │   ├── location/               # LocationFeature, LocationJudge (правила решения), GeoZone, LocationSample
 │   ├── wifi/                   # WifiNetworksFeature, WifiNetwork
-│   └── bluetooth/              # NearbyBluetoothDevicesFeature, BluetoothConnectedDevicesFeature и их модели
-├── src/test/kotlin/...         # LocationJudgeTest, TimePeriodTest
+│   ├── bluetooth/              # NearbyBluetoothDevicesFeature, BluetoothConnectedDevicesFeature и их модели
+│   ├── nfc/                    # NfcFeature, NfcTag
+│   ├── rfid/                   # RfidFeature, RfidTag
+│   └── flipper/                # FlipperTagSource и общие правила чтения идентификаторов
+├── src/test/kotlin/...         # LocationJudgeTest, TimePeriodTest, NfcFeatureTest, RfidFeatureTest
 ├── src/main/AndroidManifest.xml
 └── build.gradle.kts
 ```
@@ -40,6 +43,8 @@ condition-data-fetcher/
 - `WifiNetworksFeature` — Wi-Fi-сети из системного кеша
 - `NearbyBluetoothDevicesFeature` — BLE-устройства рядом, свой короткий скан
 - `BluetoothConnectedDevicesFeature` — подключённые сейчас Bluetooth-устройства
+- [NfcFeature](src/main/kotlin/com/android/appmanager/feature/conditiondatafetcher/nfc/NfcFeature.kt) — сохранённые NFC по типу устройства и UID
+- [RfidFeature](src/main/kotlin/com/android/appmanager/feature/conditiondatafetcher/rfid/RfidFeature.kt) — сохранённые RFID по типу ключа и данным
 
 **Логика решения:**
 - `LocationJudge` — правила для координат на чистом Kotlin, покрыты юнит-тестами
@@ -50,6 +55,7 @@ condition-data-fetcher/
 |---|---|---|
 | `WifiNetworksFeature` | `ACCESS_FINE_LOCATION` | `ACCESS_WIFI_STATE` (выдаётся без запроса) |
 | `BluetoothConnectedDevicesFeature` | `BLUETOOTH_CONNECT` | |
+| `NfcFeature`, `RfidFeature` | `BLUETOOTH_CONNECT` для BLE | Подключённый Flipper с активным RPC |
 | `NearbyBluetoothDevicesFeature` | `BLUETOOTH_SCAN`, `ACCESS_FINE_LOCATION` | `BLUETOOTH_CONNECT` по желанию: без него имя берётся только из эфира |
 | `LocationFeature` | `ACCESS_FINE_LOCATION` (запрашивается вместе с `ACCESS_COARSE_LOCATION`) | в фоне — foreground service типа `location` |
 | `TimeFeature` | нет | |
@@ -88,8 +94,8 @@ implementation(project(":manager-kit:features:condition-data-fetcher"))
 
 | Метод | Описание |
 |---|---|
-| `FeatureMediator(context)` | Создаёт все фичи сам |
-| `FeatureMediator(time, geo, wifiFound, btFound, btConnected)` | Принимает готовые фичи, например из DI |
+| `FeatureMediator(context, flipper = source)` | Создаёт семь фич. Параметр `flipper` можно опустить, если метки не нужны |
+| `FeatureMediator(time, geo, wifiFound, btFound, btConnected, nfc, rfid)` | Принимает готовые фичи, например из DI |
 | `getData(id: SourceId): DataType?` | Данные фичи с этим `id` |
 | `isMeetsCondition(input: ConditionInput): ConditionResult` | Проверка в фиче, которая отвечает за этот вход |
 | `features: Map<SourceId, Feature>` | Все фичи по `id` |
@@ -103,8 +109,8 @@ implementation(project(":manager-kit:features:condition-data-fetcher"))
 | `WifiNetworksFeature` | `WIFI_FOUND` | `WifiFoundCondition(networks: List<WifiNetworkCondition(name, bssid?)>)` | `WifiFoundData(networks: List<WifiNetwork>)` — из системного кеша | мгновенно, скан не запускает |
 | `NearbyBluetoothDevicesFeature` | `BT_FOUND` | `BtFoundCondition(names: List<String>)` | `BtFoundData(devices: List<NearbyBluetoothDevice>)` | скан до 10 сек, не чаще раза в 30 сек |
 | `BluetoothConnectedDevicesFeature` | `BT_CONNECTED` | `BtConnectedCondition(names: List<String>)` | `BtConnectedData(devices: List<BluetoothConnectedDevice>)` | до 2 сек на профиль |
-| `SavedTagsFeature.nfc` | `NFC` | `NfcCondition(tags: List<TagId>)` | `SavedTagsData` | зависит от числа и размера файлов |
-| `SavedTagsFeature.rfid` | `RFID` | `RfidCondition(tags: List<TagId>)` | `SavedTagsData` | зависит от числа и размера файлов |
+| `NfcFeature` | `NFC` | `NfcCondition(tags: List<NfcTagCondition>)` | `NfcData(tags: List<NfcTag>, complete: Boolean)` | зависит от числа и размера файлов |
+| `RfidFeature` | `RFID` | `RfidCondition(tags: List<RfidTagCondition>)` | `RfidData(tags: List<RfidTag>, complete: Boolean)` | зависит от числа и размера файлов |
 
 Условие выполняется, если подходит **хотя бы одно** значение из списка. Пустой список сразу даёт `False`, данные при этом не читаются.
 
@@ -127,13 +133,17 @@ Wi-Fi-сеть подходит, если совпало имя; `bssid` про�
 
 ### Сохранённые метки
 
-Приложение передаёт реализацию `SavedTagsProvider` в `FeatureMediator`. Без неё остальные источники работают как обычно. Каждый запрос читает текущее содержимое одного каталога. Наличие записи в памяти Flipper ничего не говорит о физическом присутствии метки.
+Приложение передаёт реализацию `FlipperTagSource` в `FeatureMediator`. Без неё остальные источники работают как обычно. Каждый запрос читает текущее содержимое одного каталога. Наличие записи в памяти Flipper ничего не говорит о физическом присутствии метки.
 
 ```kotlin
-val mediator = FeatureMediator(context, FlipperSavedTags(client))
-val nfc = mediator.getData(SourceId.NFC) as? SavedTagsData
-val rfid = mediator.isMeetsCondition(RfidCondition(listOf(TagId("EM4100", "00 11 22 33 44"))))
+val mediator = FeatureMediator(context, flipper = FlipperSavedTags(client))
+val nfc = mediator.getData(SourceId.NFC) as? NfcData
+val rfid = mediator.getData(SourceId.RFID) as? RfidData
+val hasNfc = mediator.isMeetsCondition(NfcCondition(listOf(NfcTagCondition("UID", "01 02 03 04"))))
+val hasRfid = mediator.isMeetsCondition(RfidCondition(listOf(RfidTagCondition("EM4100", "00 11 22 33 44"))))
 ```
+
+[FlipperSavedTags](../../app/src/main/java/com/engboost/monitoringdevices/flipper/FlipperSavedTags.kt) реализует `FlipperTagSource` в приложении. Он отвечает за BLE и разбор файлов. Медиатор выбирает фичу, а сама фича проверяет совпадения.
 
 У каждой записи есть путь и идентификатор. Для NFC сравниваются `Device type` и `UID`, для RFID — `Key type` и `Data`. Регистр и разделители байтов (пробелы, дефисы, двоеточия) не влияют на сравнение. Начальные нули важны. Имя файла в сравнении не участвует.
 
@@ -193,7 +203,7 @@ val rfid = mediator.isMeetsCondition(RfidCondition(listOf(TagId("EM4100", "00 11
 ### Через медиатор
 
 ```kotlin
-val mediator = FeatureMediator(context) // или FeatureMediator(time, geo, wifiFound, btFound, btConnected) из DI
+val mediator = FeatureMediator(context) // или FeatureMediator(time, geo, wifiFound, btFound, btConnected, nfc, rfid) из DI
 
 mediator.isMeetsCondition(
     TimeCondition(listOf(TimePeriod("2026-10-24T09:00:00+03:00", "2026-10-24T18:00:00+03:00")))

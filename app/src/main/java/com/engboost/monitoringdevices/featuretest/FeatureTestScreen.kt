@@ -1,21 +1,6 @@
 package com.engboost.monitoringdevices.featuretest
 
 import android.Manifest
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.key
-import com.android.appmanager.feature.conditiondatafetcher.FeatureMediator
-import com.android.appmanager.feature.conditiondatafetcher.NfcCondition
-import com.android.appmanager.feature.conditiondatafetcher.RfidCondition
-import com.android.appmanager.feature.conditiondatafetcher.SourceId
-import com.android.appmanager.feature.conditiondatafetcher.TagId
-import dev.flipper.api.Flipper
-import dev.flipper.api.model.BleDevice
-import dev.flipper.api.model.KnownDevicesResult
-import dev.flipper.api.model.RpcStatus
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.withContext
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,7 +20,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +36,13 @@ import com.android.appmanager.feature.conditiondatafetcher.BtConnectedCondition
 import com.android.appmanager.feature.conditiondatafetcher.BtConnectedData
 import com.android.appmanager.feature.conditiondatafetcher.BtFoundCondition
 import com.android.appmanager.feature.conditiondatafetcher.BtFoundData
+import com.android.appmanager.feature.conditiondatafetcher.FeatureMediator
 import com.android.appmanager.feature.conditiondatafetcher.GeoCondition
+import com.android.appmanager.feature.conditiondatafetcher.NfcCondition
+import com.android.appmanager.feature.conditiondatafetcher.NfcTagCondition
+import com.android.appmanager.feature.conditiondatafetcher.RfidCondition
+import com.android.appmanager.feature.conditiondatafetcher.RfidTagCondition
+import com.android.appmanager.feature.conditiondatafetcher.SourceId
 import com.android.appmanager.feature.conditiondatafetcher.TimeCondition
 import com.android.appmanager.feature.conditiondatafetcher.TimePeriod
 import com.android.appmanager.feature.conditiondatafetcher.WifiFoundCondition
@@ -60,12 +54,20 @@ import com.android.appmanager.feature.conditiondatafetcher.location.GeoZone
 import com.android.appmanager.feature.conditiondatafetcher.location.LocationFeature
 import com.android.appmanager.feature.conditiondatafetcher.time.TimeFeature
 import com.android.appmanager.feature.conditiondatafetcher.wifi.WifiNetworksFeature
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.seconds
+import com.engboost.monitoringdevices.flipper.FlipperSavedTags
+import dev.flipper.api.Flipper
+import dev.flipper.api.model.BleDevice
+import dev.flipper.api.model.KnownDevicesResult
+import dev.flipper.api.model.RpcStatus
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val PERMISSIONS = arrayOf(
     Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -293,7 +295,7 @@ private fun nowShifted(hours: Long): String {
 private fun FlipperCards() {
     val context = LocalContext.current.applicationContext
     val client = remember { Flipper.create(context) }
-    val mediator = remember(client) { FeatureMediator(context, FlipperSavedTags(client)) }
+    val mediator = remember(client) { FeatureMediator(context, flipper = FlipperSavedTags(client)) }
     val connection by client.connection.collectAsState()
     val rpc by client.rpcStatus.collectAsState()
     LaunchedEffect(client) {
@@ -332,18 +334,18 @@ private fun FlipperCards() {
             var input by remember { mutableStateOf("") }
             NamesField(input, { input = it }, "Device type|UID")
             FeatureAction("getData") { mediator.getData(SourceId.NFC) }
-            FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(NfcCondition(input.toTagIds())) }
+            FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(NfcCondition(input.toTags(::NfcTagCondition))) }
         }
         FeatureCard(title = "Saved RFID") {
             var input by remember { mutableStateOf("") }
             NamesField(input, { input = it }, "Key type|Data")
             FeatureAction("getData") { mediator.getData(SourceId.RFID) }
-            FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(RfidCondition(input.toTagIds())) }
+            FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(RfidCondition(input.toTags(::RfidTagCondition))) }
         }
     }
 }
 
-private fun String.toTagIds() = toNames().map {
+private fun <T> String.toTags(create: (String, String) -> T) = toNames().map {
     require('|' in it) { "Expected type|hex" }
-    TagId(it.substringBefore('|').trim(), it.substringAfter('|').trim())
+    create(it.substringBefore('|').trim(), it.substringAfter('|').trim())
 }

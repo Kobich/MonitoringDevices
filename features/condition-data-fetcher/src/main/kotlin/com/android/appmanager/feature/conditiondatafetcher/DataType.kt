@@ -3,6 +3,8 @@ package com.android.appmanager.feature.conditiondatafetcher
 import com.android.appmanager.feature.conditiondatafetcher.bluetooth.BluetoothConnectedDevice
 import com.android.appmanager.feature.conditiondatafetcher.bluetooth.NearbyBluetoothDevice
 import com.android.appmanager.feature.conditiondatafetcher.location.LocationSource
+import com.android.appmanager.feature.conditiondatafetcher.nfc.NfcTag
+import com.android.appmanager.feature.conditiondatafetcher.rfid.RfidTag
 import com.android.appmanager.feature.conditiondatafetcher.time.TimeSource
 import com.android.appmanager.feature.conditiondatafetcher.wifi.WifiNetwork
 import java.time.Instant
@@ -28,3 +30,7 @@ data class WifiFoundData(val networks: List<WifiNetwork>) : DataType
 data class BtFoundData(val devices: List<NearbyBluetoothDevice>) : DataType
 
 data class BtConnectedData(val devices: List<BluetoothConnectedDevice>) : DataType
+
+data class NfcData(val tags: List<NfcTag>, val complete: Boolean = true) : DataType
+
+data class RfidData(val tags: List<RfidTag>, val complete: Boolean = true) : DataType
