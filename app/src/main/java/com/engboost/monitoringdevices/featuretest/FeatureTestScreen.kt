@@ -295,7 +295,8 @@ private fun nowShifted(hours: Long): String {
 private fun FlipperCards() {
     val context = LocalContext.current.applicationContext
     val client = remember { Flipper.create(context) }
-    val mediator = remember(client) { FeatureMediator(context, flipper = FlipperSavedTags(client)) }
+    val tags = remember(client) { FlipperSavedTags(client) }
+    val mediator = remember(tags) { FeatureMediator(context, flipper = tags) }
     val connection by client.connection.collectAsState()
     val rpc by client.rpcStatus.collectAsState()
     LaunchedEffect(client) {
@@ -334,12 +335,14 @@ private fun FlipperCards() {
             var input by remember { mutableStateOf("") }
             NamesField(input, { input = it }, "Device type|UID")
             FeatureAction("getData") { mediator.getData(SourceId.NFC) }
+            FeatureAction("Refresh from Flipper") { tags.readNfc(forceRefresh = true) }
             FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(NfcCondition(input.toTags(::NfcTagCondition))) }
         }
         FeatureCard(title = "Saved RFID") {
             var input by remember { mutableStateOf("") }
             NamesField(input, { input = it }, "Key type|Data")
             FeatureAction("getData") { mediator.getData(SourceId.RFID) }
+            FeatureAction("Refresh from Flipper") { tags.readRfid(forceRefresh = true) }
             FeatureAction("isMeetsCondition") { mediator.isMeetsCondition(RfidCondition(input.toTags(::RfidTagCondition))) }
         }
     }

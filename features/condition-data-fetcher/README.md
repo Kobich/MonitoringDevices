@@ -133,7 +133,7 @@ Wi-Fi-сеть подходит, если совпало имя; `bssid` про�
 
 ### Сохранённые метки
 
-Приложение передаёт реализацию `FlipperTagSource` в `FeatureMediator`. Без неё остальные источники работают как обычно. Каждый запрос читает текущее содержимое одного каталога. Наличие записи в памяти Flipper ничего не говорит о физическом присутствии метки.
+Приложение передаёт реализацию `FlipperTagSource` в `FeatureMediator`. Без неё остальные источники работают как обычно. Повторные запросы к одному клиенту используют [кеш с проверкой изменений на Flipper](../../core/flipper/README.md#синхронизация-меток). Наличие записи в памяти Flipper ничего не говорит о физическом присутствии метки.
 
 ```kotlin
 val mediator = FeatureMediator(context, flipper = FlipperSavedTags(client))
@@ -143,7 +143,7 @@ val hasNfc = mediator.isMeetsCondition(NfcCondition(listOf(NfcTagCondition("UID"
 val hasRfid = mediator.isMeetsCondition(RfidCondition(listOf(RfidTagCondition("EM4100", "00 11 22 33 44"))))
 ```
 
-[FlipperSavedTags](../../app/src/main/java/com/engboost/monitoringdevices/flipper/FlipperSavedTags.kt) реализует `FlipperTagSource` в приложении. Он отвечает за BLE и разбор файлов. Медиатор выбирает фичу, а сама фича проверяет совпадения.
+[FlipperSavedTags](../../app/src/main/java/com/engboost/monitoringdevices/flipper/FlipperSavedTags.kt) реализует `FlipperTagSource` в приложении. Этот адаптер переводит результаты FlipperZeroKit в модели модуля. BLE, разбор файлов и кеширование остаются в FlipperZeroKit. Медиатор выбирает фичу, а сама фича проверяет совпадения.
 
 У каждой записи есть путь и идентификатор. Для NFC сравниваются `Device type` и `UID`, для RFID — `Key type` и `Data`. Регистр и разделители байтов (пробелы, дефисы, двоеточия) не влияют на сравнение. Начальные нули важны. Имя файла в сравнении не участвует.
 

@@ -2,42 +2,43 @@ package com.engboost.monitoringdevices.flipper
 
 import com.android.appmanager.feature.conditiondatafetcher.nfc.NfcTag
 import com.android.appmanager.feature.conditiondatafetcher.rfid.RfidTag
-import dev.flipper.api.model.StorageEntry
+import dev.flipper.api.Flipper
+import dev.flipper.api.model.SavedTag
+import dev.flipper.api.model.SavedTagKind
+import dev.flipper.api.model.SavedTags
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import java.lang.reflect.Proxy
 
 class FlipperSavedTagsTest {
-    private fun file(name: String) = StorageEntry(name, false, 100)
-
-    @Test fun nestedNfcSkipsShadowAndOtherFormats() = runBlocking {
-        val data = readDirectory("/ext/nfc", ".nfc", ::parseNfc, { path ->
-            when (path) {
-                "/ext/nfc" -> listOf(StorageEntry("folder", true, 0), file("a.shd"), file("b.rfid"))
-                "/ext/nfc/folder" -> listOf(file("a.NFC"))
-                else -> error(path)
-            }
-        }) { path, _ ->
-            assertEquals("/ext/nfc/folder/a.NFC", path)
-            "Filetype: Flipper NFC device\r\nVersion: 4\r\n# UID\r\nDevice type: UID\r\nUID: 01 02 03 04\r\n"
+    private fun adapter(answer: (SavedTagKind, Boolean) -> SavedTags?): FlipperSavedTags {
+        val client = Proxy.newProxyInstance(Flipper::class.java.classLoader, arrayOf(Flipper::class.java)) { _, method, args ->
+            check(method.name == "savedTags")
+            answer(args[0] as SavedTagKind, args[1] as Boolean)
         }
-        assertTrue(data.complete)
-        assertEquals(NfcTag("/ext/nfc/folder/a.NFC", "UID", "01 02 03 04"), data.tags.single())
+        return FlipperSavedTags(client as Flipper)
     }
 
-    @Test fun retainsGoodRfidFilesOnPartialFailure() = runBlocking {
-        val data = readDirectory("/ext/lfrfid", ".rfid", ::parseRfid, { path ->
-            assertEquals("/ext/lfrfid", path)
-            listOf(file("bad.rfid"), file("broken.rfid"), file("../escape.rfid"), file("good.rfid"))
-        }) { path, _ ->
-            when (path) {
-                "/ext/lfrfid/bad.rfid" -> "Filetype: Flipper RFID key\nKey type: EM4100\nData: 123"
-                "/ext/lfrfid/broken.rfid" -> throw java.io.IOException()
-                "/ext/lfrfid/good.rfid" -> "Filetype: Flipper RFID key\nVersion: 1\nKey type: EM4100\nData: 01 02 03 04 05"
-                else -> throw AssertionError(path)
-            }
+    @Test fun mapsNfcFieldsAndCompleteness() = runBlocking {
+        val source = adapter { kind, force ->
+            assertEquals(SavedTagKind.NFC, kind)
+            assertFalse(force)
+            SavedTags(listOf(SavedTag("a.nfc", "UID", "01 02 03 04")), false)
         }
-        assertFalse(data.complete)
-        assertEquals(RfidTag("/ext/lfrfid/good.rfid", "EM4100", "01 02 03 04 05"), data.tags.single())
+        val result = checkNotNull(source.readNfc())
+        assertFalse(result.complete)
+        assertEquals(NfcTag("a.nfc", "UID", "01 02 03 04"), result.tags.single())
+    }
+
+    @Test fun forwardsManualRefreshAndDisconnection() = runBlocking {
+        val source = adapter { kind, force ->
+            assertEquals(SavedTagKind.RFID, kind)
+            if (force) SavedTags(listOf(SavedTag("a.rfid", "EM4100", "00 11 22 33 44")), true) else null
+        }
+        assertNull(source.readRfid())
+        val result = checkNotNull(source.readRfid(forceRefresh = true))
+        assertTrue(result.complete)
+        assertEquals(RfidTag("a.rfid", "EM4100", "00 11 22 33 44"), result.tags.single())
     }
 }
